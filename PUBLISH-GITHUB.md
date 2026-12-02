@@ -88,10 +88,10 @@ tag 推送后在 GitHub 网页 **Releases → Draft a new release**：
 后在网页上逐个 "Add file → Create new file" 创建（文件名和路径见各小节标题），
 然后开 PR 到 `t8y2/dbx-store:main`。
 
-**0.1.3 的 sha256 / size 必须从 Release `v0.1.3` 的 `.artifact.json` 读取**
-（CI Node 22 构建），不能用本地构建值。本地参考值仅作对照：
-`72f0a04de38c008b215af2ae320740f473645f08d035e9beb95344d63f495e37` / `34380277` 字节。
-拿到 CI 值后用 `verify_release_assets.py` 校验候选与 Release 一致再提交。
+**0.1.3 的 sha256 / size 已填 Release `v0.1.3` 的 CI 实际值**：
+`6b46cc6c585273a266f4717cf4cab05378986e43a9f7c86a1a7dced80e02e0d5` / `34439543` 字节。
+已做三重核对：候选 JSON = Release `.artifact.json` = 下载包实算 sha256，三者一致。
+（本地 Node 24 构建值为 `72f0a04d...` / `34380277`，与 CI 不同，**未使用**。）
 
 > 0.1.2 的提交已用 dbx-store 官方 `scripts/validate.mjs` 实跑验证：112 个插件元数据全部通过，
 > 候选正确进入 `awaiting DBX Store signing` 状态。0.1.3 提交前同样要跑一遍。
@@ -110,10 +110,9 @@ validate.mjs 硬性要求：候选文件的 publisher 必须是已注册的发�
 
 ### 3.2 `candidates/com.mawen.dbxfs.json`（版本候选）
 
-**文件名必须与插件 id 一致。** `sha256` 与 `size` 必须填 Release `v0.1.3` 上
-workflow 实际产出的 `release-candidates.json` 值（CI 用 Node 22 构建，与本地字节不同，
-**不能用本地值**）。完整文件见 `store-submission/candidates/com.mawen.dbxfs.json`；
-下例中哈希为占位，Release 发布后替换：
+**文件名必须与插件 id 一致。** `sha256` 与 `size` 已填 Release `v0.1.3` 上
+workflow 实际产出的值（CI 用 Node 22 构建，与本地字节不同，**不能用本地值**）。
+完整文件见 `store-submission/candidates/com.mawen.dbxfs.json`：
 
 ```json
 {
@@ -140,8 +139,8 @@ workflow 实际产出的 `release-candidates.json` 值（CI 用 Node 22 构建�
     {
       "target": "windows-x64",
       "url": "https://github.com/marvinwenyong/dbx-fs-plugin/releases/download/v0.1.3/com.mawen.dbxfs-0.1.3-windows-x64.dbxp",
-      "sha256": "<REPLACE_WITH_CI_SHA256>",
-      "size": 0
+      "sha256": "6b46cc6c585273a266f4717cf4cab05378986e43a9f7c86a1a7dced80e02e0d5",
+      "size": 34439543
     }
   ]
 }

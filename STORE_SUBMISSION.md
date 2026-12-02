@@ -2,11 +2,11 @@
 
 本文件记录把 `com.mawen.dbxfs` 上架到 DBX 官方商店需要做的事。
 
-**当前状态：0.1.3 安全修复版待发布。**
+**当前状态：0.1.3 已发布 Release，候选材料已填 CI 真实哈希，待更新 PR #571 并回复复审。**
 0.1.2 已提交商店 PR [`t8y2/dbx-store#571`](https://github.com/t8y2/dbx-store/pull/571)，
 官方审查在隔离沙箱复现了 `search` 绕过敏感文件黑名单与目录边界的缺陷，要求修复后
-回复本 PR 复审。0.1.3 已修复该缺陷并补回归测试，下一步是推送 + 打 Release
-`v0.1.3` + 用 CI 真实哈希更新 PR 候选文件。
+回复本 PR 复审。0.1.3 已修复该缺陷并补回归测试，Release 资产齐全，候选 JSON 已按
+CI 实际哈希填写并通过三重核对。
 
 > 上架 PR 提交到 [`t8y2/dbx-store`](https://github.com/t8y2/dbx-store)，**不是** `t8y2/dbx`。
 > 后者只接受插件 Host、Manifest/Marketplace Schema、SDK、CLI、Packager、文档与官方示例的修改。
@@ -63,20 +63,26 @@
 - 人工审核决定插件能否展示；签名只保证审核后的安装包没被替换，**不能替代源码审查**，也不是 Sidecar 的操作系统沙箱
 - Sidecar 以当前用户权限运行，不属于操作系统沙箱——README §4 的黑名单与授权根约束是插件自己的防护，必须保留
 
-## 本地候选包（已生成）
+## 本地候选包与 Release 实际值
 
 ```
+# 本地构建（Node 24.14.0，仅参考）
 dist/com.mawen.dbxfs-0.1.3-windows-x64.dbxp        34,380,277 字节
-dist/com.mawen.dbxfs-0.1.3-windows-x64.artifact.json
 sha256: 72f0a04de38c008b215af2ae320740f473645f08d035e9beb95344d63f495e37
+
+# Release v0.1.3 CI 产物（Node 22，商店候选使用此值）
+com.mawen.dbxfs-0.1.3-windows-x64.dbxp             34,439,543 字节
+sha256: 6b46cc6c585273a266f4717cf4cab05378986e43a9f7c86a1a7dced80e02e0d5
 ```
+
+已做三重核对：候选 JSON = Release `.artifact.json` = 下载包实算 sha256，三者一致。
 
 该包为**未签名审核候选包**，本地安装需在 DBX 插件中心开启「允许安装未签名开发包」。
 `.dbxp` 二进制**不进入 git 历史**（`.gitignore` 排除 `dist/`），只作为 Release 资产发布。
 
-> 上述 sha256 为本地构建（Node 24.14.0）参考值；Release 资产由 CI workflow 用
-> Node 22 重新构建，字节不同。**商店候选哈希以 Release 上 `release-candidates.json`
-> 的实际值为准。**
+> 本地与 CI 字节不同是正常的：SEA 产物内嵌整个 Node 运行时，Node 24 与 Node 22
+> 产出的可执行文件不同。**商店候选哈希只能用 Release 上 `release-candidates.json`
+> 的实际值。**
 
 ### 版本记录
 
