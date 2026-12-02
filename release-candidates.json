@@ -1,12 +1,16 @@
 {
-  "plugin": "com.mawen.dbxfs",
-  "version": "0.1.2",
-  "candidates": [
+  "plugin": {
+    "id": "com.mawen.dbxfs",
+    "publisher": "mawen",
+    "version": "0.1.3",
+    "permissions": []
+  },
+  "artifacts": [
     {
       "target": "windows-x64",
-      "url": "https://github.com/marvinwenyong/dbx-fs-plugin/releases/download/v0.1.2/com.mawen.dbxfs-0.1.2-windows-x64.dbxp",
-      "sha256": "ecf7a7198e40212e884ada61949147c317857f1b7a27d306169513ed59c14ebb",
-      "size": 35207609
+      "url": "https://github.com/marvinwenyong/dbx-fs-plugin/releases/download/v0.1.3/com.mawen.dbxfs-0.1.3-windows-x64.dbxp",
+      "sha256": "72f0a04de38c008b215af2ae320740f473645f08d035e9beb95344d63f495e37",
+      "size": 34380277
     }
   ]
 }

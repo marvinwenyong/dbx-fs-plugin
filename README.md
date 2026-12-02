@@ -71,8 +71,10 @@ DBX 桌面端
 
 ## 4. 硬编码安全约束（不可通过配置绕过）
 
-- **授权根之内**：realpath 解析后校验，防符号链接逃逸与 `..` 穿越；大小写不敏感比较（Windows）
-- **敏感文件一律拒绝**（读也不允许）：`*.key` `*.pem` `*.pfx` `*.p12` `*.jks` `*.keystore` `*.ppk` `*.gpg` `*.env` `id_rsa` `id_ed25519`、含 `credential`/`secret`/`passwd` 的文件、`dbx.db` 及其 `-wal`/`-shm`
+- **授权根之内**：realpath 解析后校验，防符号链接逃逸与 `..` 穿越；大小写不敏感比较（Windows）。授权根自身也先做 realpath，根是符号链接时不会误拒
+- **敏感文件一律拒绝**（读也不允许）：`*.key` `*.pem` `*.pfx` `*.p12` `*.jks` `*.keystore` `*.ppk` `*.gpg` `.env`（含 `.env.local` 等变体）`id_rsa` `id_ed25519`、含 `credential`/`secret`/`passwd` 的文件、`dbx.db` 及其 `-wal`/`-shm`
+- **`search` 不构成旁路**：内容搜索与文件名搜索的每个条目都执行 `lstat`（跳过符号链接）+ realpath 边界校验 + 敏感文件黑名单；Windows 上拒绝 NTFS 备用数据流路径（`.env::$DATA`）
+- **授权根不可删除**：`delete` 拒绝以授权根为目标的调用（`full_access` 下递归删根会清空整个目录）
 - **stdout 只走协议**：所有日志写 stderr，审计写 `DBX_PLUGIN_DATA_DIR/audit.jsonl`
 - **写队列串行化**：并发请求不会把协议消息写坏
 - **结果有上限**：`list_dir` 截断到 500 条、`search` 截断到 200 条命中、单次调用有超时保护
@@ -104,14 +106,14 @@ dbx-plugin package . --target windows-x64 --output-dir dist
 
 构建产物：
 - `bin/windows-x64/dbxfs.exe` — 约 87 MB，内含 Node 运行时
-- `dist/com.mawen.dbxfs-0.1.2-windows-x64.dbxp` — 约 35 MB 安装包
+- `dist/com.mawen.dbxfs-0.1.3-windows-x64.dbxp` — 约 35 MB 安装包
 - `dist/*.artifact.json` — target / url / sha256 / size
 
 **可复现性**：`useCodeCache` 固定为 `false`（V8 代码缓存含非确定内容，开启它会导致同一份源码每次构建出的字节不同）。相同源码 + 相同 node 版本 ⇒ `.dbxp` 字节一致。
 
 ### 验收状态
 
-`tests/acceptance.cjs` 覆盖 68 项，**源码模式与 SEA 产物模式均 68/68 通过**：
+`tests/acceptance.cjs` 覆盖 82 项，**源码模式与 SEA 产物模式均 82/82 通过**：
 
 | 维度 | 覆盖内容 |
 |---|---|
@@ -119,7 +121,8 @@ dbx-plugin package . --target windows-x64 --output-dir dist
 | 连接生命周期 | test 成功/目录不存在/未配置/非法 mode；connect/disconnect 幂等 |
 | 工具面 | 8 工具齐全、schema 落在收敛子集、参数名仅字母数字下划线、readOnlyHint 标注正确 |
 | 读写删功能 | 分段读、追加、自动建父目录、唯一性校验、replace_all、删文件/空目录 |
-| 安全 | `..` 穿越、授权外绝对路径、符号链接逃逸、.key/dbx.db/.env 拒绝读写 |
+| 安全 | `..` 穿越、授权外绝对路径、符号链接逃逸、.key/dbx.db/.env 拒绝读写、delete 拒绝授权根 |
+| search 旁路回归 | 内容/文件名搜索不外泄 `.env`/`server.pem`、不跟随文件符号链接、不遍历目录链接、Windows ADS 拒绝、根为符号链接时可用 |
 | 限额 | max_read/max_write 超限拒绝、list 500 截断、search 200 截断 |
 | 降级 | 无 root_path 时 granted=false 且操作被拒、未知工具 isError |
 | 并发 | 5 并发请求 id 不错配 |
@@ -145,7 +148,7 @@ dbx-plugin package . --target windows-x64 --output-dir dist
 **安装步骤（4 步，缺一不可）：**
 
 1. DBX → 插件中心 → 设置 → 开启 **「允许安装未签名开发包」**
-2. 插件中心 → 安装本地包 → 选择 `dist/com.mawen.dbxfs-0.1.2-windows-x64.dbxp`
+2. 插件中心 → 安装本地包 → 选择 `dist/com.mawen.dbxfs-0.1.3-windows-x64.dbxp`
 3. **新建连接**：新建连接 → 类型选 **「本地文件系统（授权目录）」** → 填 `root_path`（授权根目录）与 `fs_mode` → 点「测试」应返回"授权目录可用" → 保存并**保持该连接处于打开状态**
 4. 插件中心 → 已安装 → **内置 AI 工具** → 打开本插件的开关（仅安装不会暴露任何工具）
 
@@ -169,7 +172,8 @@ dbx-plugin package . --target windows-x64 --output-dir dist
 ## 7. 已知限制
 
 - **仅在 Windows x64 验证**。SEA 产物按平台构建，上架前需补 `darwin-x64` / `darwin-arm64` / `linux-x64` 目标
-- **0.1.1 的授权解析缺陷已在真实安装中暴露并修复**：2026-11-20 安装 0.1.1 后 `connection/test` 报「未配置 root_path」，根因是 DBX 真实载荷（`host.rs` 的 `plugin_connection_params`）把授权配置放在 `connection.external_config` 里，而实现只做平铺查找。0.1.2 已改为递归查找并修复 `provider.id` 抢先导致的 session 键错配。**当前候选为 0.1.2，需重装**
+- **0.1.1 的授权解析缺陷已在真实安装中暴露并修复**：2026-11-20 安装 0.1.1 后 `connection/test` 报「未配置 root_path」，根因是 DBX 真实载荷（`host.rs` 的 `plugin_connection_params`）把授权配置放在 `connection.external_config` 里，而实现只做平铺查找。0.1.2 已改为递归查找并修复 `provider.id` 抢先导致的 session 键错配。
+- **0.1.2 的 `search` 旁路已在官方审查中暴露并修复**：`search` 未走 `guard()`，`statSync` 又跟随符号链接，内容搜索可返回 `.env`、私钥与根外链接目标。0.1.3 已加 `searchSafe()`（lstat + realpath + 黑名单）并补 14 项回归断言。**当前候选为 0.1.3，需重装**
 - `picker: { kind: "directory" }` 仅桌面端有效；Web 宿主拿不到客户端路径，需手填
 - 无 UI 工作台（纯 Sidecar 插件），所有交互通过 AI 工具完成
 

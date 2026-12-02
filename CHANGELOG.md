@@ -2,6 +2,63 @@
 
 本插件遵循语义化版本。已发布资产不可覆盖；任何字节变化必须递增版本并重新审核。
 
+## [0.1.3] - 2026-12-02
+
+**安全修复版。** DBX Store 官方审查在隔离沙箱运行包内后端，实测复现：
+`read_only` 模式下 `read_file` 能正确拒绝 `.env` / `server.pem` / 越界符号链接，
+但同一目录执行 `search {content:true}` 会返回 `.env` 的 `API_KEY`、`server.pem` 的
+`BEGIN PRIVATE KEY` 与外链目标内容。`search` 声明 `readOnlyHint: true`，AI 调用
+无需逐次确认，等于只读工具可把密钥送进模型上下文。
+
+### 安全修复（P0）
+
+- **`search` 绕过敏感文件黑名单与目录边界**。根因：`search` 递归时对每个文件直接
+  `statSync` + `readFileSync`，完全没走 `guard()`；`statSync` 又会跟随符号链接。
+  修复：新增 `searchSafe()`，每个条目在读取前必须通过
+  `lstat` 跳过符号链接 → `realpath` 边界校验 → 敏感文件黑名单 → 大小上限。
+  目录入栈同样校验，防目录链接把遍历带出授权根。
+- **文件名模式同步收紧**：`search {content:false}` 不再返回 `.env` / `.pem` 等
+  敏感文件路径，避免泄露「敏感文件存在」这一信息。
+- **`.env` 变体覆盖**：黑名单由 `/\.env$/` 改为 `/\.env(\.|$)/`，
+  覆盖 `.env.local` / `.env.production` 等。
+
+### 加固（审查建议项）
+
+- **授权根先做 realpath**：根路径本身是符号链接时（`D:\link -> E:\real`），
+  此前所有真实文件解析后都与配置里的链接路径比对失败，整个授权目录被全量误拒。
+  现在 `resolveConfig` 对根做 `realpathSecure` 并去重。
+- **拒绝删除授权根本身**：`full_access` + `recursive` 删根会清空整个授权目录，
+  且此后配置里的根已不存在。现在返回明确错误。
+- **Windows NTFS 备用数据流（ADS）拦截**：`.env::$DATA` / `server.pem::$DATA`
+  不以 `.env` / `.pem` 结尾，后缀型黑名单会被绕过。审查机为 macOS 未能验证，
+  **本机 Windows 实测确认可读出文件内容**，现于 `guard()` 与 `searchSafe()`
+  中拦截盘符之后的冒号语法。
+
+### 修复
+
+- **`release-candidates.json` 结构不符合商店同步器**：旧版输出
+  `{plugin:"<id>", version, candidates:[…]}`，而 dbx-store 的
+  `scripts/sync-release-candidate.mjs` 要求
+  `{plugin:{id,publisher,version,permissions}, artifacts:[…]}`。旧结构下
+  同步器读 `identity.id` 得到 `undefined`，每小时静默跳过该仓库，永远不会
+  自动开候选 PR。现已按同步器断言改为正确结构。
+- **补 `LICENSE`**：候选声明 MIT，但仓库此前只有 `package.json` 字段，
+  现补标准 MIT 全文。
+
+### 验证
+
+- 验收测试新增第 12 章「search 安全回归」共 14 项断言：`.env` / `server.pem`
+  内容不外泄、文件名模式过滤、文件符号链接不跟随、目录链接不遍历、
+  Windows ADS 拒绝、根路径为链接时可用、delete 拒绝根。
+  测试总数 68 → 82。
+- **反向验证（变异自检）**：用 0.1.2 源码跑同一套新测试，10 项 FAIL，
+  逐条复现审查描述的全部现象（`.env` 内容、私钥、外链内容、ADS、根误拒、删根）；
+  换回 0.1.3 后 82/82 通过。证明测试确实能抓到该缺陷，不是假通过。
+- 源码模式与 SEA 产物模式均 **82/82 通过，0 SKIP**（含 Windows 文件符号链接与
+  ADS 用例，本机具备创建符号链接权限）。
+- 本地构建（Node 24.14.0）：sha256 `72f0a04de38c008b215af2ae320740f473645f08d035e9beb95344d63f495e37`，
+  34,380,277 字节。**商店候选以 Release CI（Node 22）产物的实际哈希为准。**
+
 ## [0.1.2] - 2026-11-20
 
 修复连接授权解析失败。**0.1.1 装好后 DBX 里 `connection/test` 报「未配置 root_path」，本版本为首个授权闭环可用的候选。**

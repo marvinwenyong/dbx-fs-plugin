@@ -19,3 +19,17 @@ bin/
 
 # CI 打包时的 go shim 目录（workflow 临时生成）
 runner-shim/
+
+# 本地临时备份（可能含 .dbxp 大文件，禁止入库）
+_unused/backup-*/
+*.bak
+
+# 永远不该入库的密钥与运行时数据（即使当前项目不产生）
+*.pem
+*.key
+*.pub
+id_rsa*
+id_ed25519*
+*.db
+*.sqlite
+*.db-wal

@@ -3,7 +3,7 @@
   "manifest_version": 1,
   "id": "com.mawen.dbxfs",
   "name": "DBX File System",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "mawen",
   "description": "Gives the DBX built-in AI assistant file capabilities inside an authorized directory: list directories, read files, search content, precise edits, delete. Three permission tiers, sensitive-file denylist, symlink escape protection, and an audit log.",
   "source": "https://github.com/marvinwenyong/dbx-fs-plugin",

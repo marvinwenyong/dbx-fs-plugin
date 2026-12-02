@@ -34,7 +34,7 @@ const readline = require("node:readline");
 /* ------------------------------ 常量 ------------------------------ */
 
 const PLUGIN_ID = "com.mawen.dbxfs";
-const PLUGIN_VERSION = "0.1.2";
+const PLUGIN_VERSION = "0.1.3";
 const SIDECAR_PROTOCOL_VERSION = 1;
 
 /**
@@ -58,12 +58,27 @@ const MAX_LIST = 500;
 const MAX_SEARCH_HITS = 200;
 const DEFAULT_READ_LINES = 2000;
 
+/**
+ * 敏感文件黑名单。所有读取路径（read_file / search / stat 之外的读）都必须过这里，
+ * 不能只在 read_file 里查——v0.1.2 的 search 就是漏了这道检查，导致密钥内容被搜出来。
+ * .env 用 /\.env(\.|$)/ 而非 /\.env$/，覆盖 .env.local / .env.production 这类变体。
+ */
 const DENY_FILE = [
   /\.key$/i, /\.pem$/i, /\.pfx$/i, /\.p12$/i, /\.jks$/i, /\.keystore$/i,
   /\.dpapi$/i, /\.ppk$/i, /\.gpg$/i, /\.asc$/i,
-  /credential/i, /secret/i, /passwd/i, /\.env$/i, /id_rsa/i, /id_ed25519/i,
+  /credential/i, /secret/i, /passwd/i, /\.env(\.|$)/i, /id_rsa/i, /id_ed25519/i,
   /^dbx\.db/i, /\.db-wal$/i, /\.db-shm$/i,
 ];
+
+/**
+ * Windows NTFS 备用数据流（ADS）检测：`.env::$DATA`、`.env:stream` 这类写法
+ * 能绕过后缀型黑名单——路径不以 .env 结尾，但 readFileSync 读的是 .env 的内容。
+ * 盘符后的路径段只要出现冒号，就是 ADS 语法；POSIX 下没有这个概念。
+ */
+function hasAds(p) {
+  if (process.platform !== "win32") return false;
+  return String(p).replace(/^[A-Za-z]:/, "").includes(":");
+}
 const SKIP_DIRS = new Set([
   "node_modules", ".git", ".svn", ".hg", "dist", "out", ".next",
   "__pycache__", ".venv", ".dbx-dev", "AppData", "$RECYCLE.BIN", "System Volume Information",
@@ -195,7 +210,10 @@ function resolveConfig(params) {
   const conn = scope.connection && typeof scope.connection === "object" ? scope.connection : null;
 
   const rootsRaw = deepFind(scope, ROOT_KEYS);
-  const roots = splitRoots(rootsRaw).map(r => path.resolve(r));
+  // 根路径必须先 realpath 再比对：若授权根本身是个符号链接（D:\link -> E:\real），
+  // 不解析的话每个真实文件解析出来都在 E:\real 下，与 D:\link 比对必然不匹配，
+  // 会导致整个授权目录被全量误拒。去重避免同一目录多条。
+  const roots = [...new Set(splitRoots(rootsRaw).map(r => realpathSecure(path.resolve(r))))];
 
   const modeRaw = String(deepFind(scope, MODE_KEYS) ?? DEFAULT_MODE).toLowerCase();
   if (!VALID_MODES.includes(modeRaw)) {
@@ -279,12 +297,17 @@ function guard(cfg, p, need) {
     throw new FsError("未授权：该连接没有配置 root_path，本插件未获得任何目录权限。请在连接配置中填写授权根目录。");
   }
   const rp = abs(p);
+  // ADS 必须在 realpath 之前拦：realpathSync 对 `.env::$DATA` 的解析行为不可依赖
+  if (hasAds(rp)) {
+    throw new FsError("拒绝访问：路径包含 NTFS 备用数据流语法（冒号），可能用于绕过文件类型检查");
+  }
   const real = realpathSecure(rp);
   if (!inRoots(real, cfg.roots)) {
     throw new FsError(`拒绝访问：${rp} 不在授权目录内（授权根：${cfg.roots.join(", ")}）`);
   }
   const base = path.basename(real);
-  const denied = DENY_FILE.find(re => re.test(real) || re.test(base));
+  const baseRaw = path.basename(rp);
+  const denied = DENY_FILE.find(re => re.test(real) || re.test(base) || re.test(baseRaw));
   if (denied) {
     throw new FsError(`拒绝访问：${base} 是敏感文件（${denied}），禁止读取和写入`);
   }
@@ -294,6 +317,34 @@ function guard(cfg, p, need) {
   if (need === "delete" && cfg.mode !== "full_access") {
     throw new FsError(`权限不足：删除/移动需要 full_access 模式，当前连接为 ${cfg.mode}。`);
   }
+  return real;
+}
+
+/**
+ * search 专用检查：每个候选文件/目录在读取前必须过这里。
+ *
+ * 为什么不能直接用 guard()：
+ *   1. guard 抛异常，而搜索遇到越界/敏感项应当静默跳过，不该让整个请求失败；
+ *   2. 更关键的是 lstat —— v0.1.2 的 search 用 statSync + readFileSync，
+ *      statSync 会跟随符号链接，于是授权目录内一个指向根外的链接会把目标内容读出来
+ *      （官方审查实测复现：.env 的 API_KEY、server.pem 的 PRIVATE KEY、
+ *      外链目标内容全部被返回）。lstat 只看链接自身，不解析目标，直接跳过。
+ *
+ * 返回确认过的 realpath；任何一项不满足返回 null（调用方跳过该条目）。
+ */
+function searchSafe(cfg, fullPath, wantDir) {
+  if (hasAds(fullPath)) return null;
+  let st;
+  try { st = fs.lstatSync(fullPath); } catch { return null; }
+  if (st.isSymbolicLink()) return null;                       // 不跟随符号链接
+  if (wantDir ? !st.isDirectory() : !st.isFile()) return null;
+  let real;
+  try { real = fs.realpathSync(fullPath); } catch { return null; }
+  if (!inRoots(real, cfg.roots)) return null;                 // 目录边界
+  const base = path.basename(real);
+  const baseRaw = path.basename(fullPath);
+  if (DENY_FILE.some(re => re.test(real) || re.test(base) || re.test(baseRaw))) return null;  // 黑名单
+  if (!wantDir && st.size > cfg.maxRead) return null;
   return real;
 }
 
@@ -401,21 +452,34 @@ const TOOLS = {
         for (const d of entries) {
           if (hits.length >= MAX_SEARCH_HITS) break;
           const full = path.join(cur, d.name);
-          if (d.isDirectory()) { if (!SKIP_DIRS.has(d.name)) stack.push(full); continue; }
-          if (!a.content) {
-            if (re.test(d.name)) hits.push({ type: "name", path: full });
+          if (d.isDirectory()) {
+            if (SKIP_DIRS.has(d.name)) continue;
+            // 目录本身也可能是符号链接/越过授权根：用 lstat 确认后再入栈
+            const dirReal = searchSafe(cfg, full, true);
+            if (dirReal) stack.push(dirReal);
             continue;
           }
+
+          // 文件读取前必须过：lstat 跳符号链接 + realpath 边界 + 敏感文件黑名单
+          const fileReal = searchSafe(cfg, full, false);
+          if (!fileReal) continue;
+
+          if (!a.content) {
+            // 文件名模式同样要过黑名单：否则能定位到 .env/.pem 的路径，
+            // 等于泄露「敏感文件存在」这一信息
+            if (re.test(d.name)) hits.push({ type: "name", path: fileReal });
+            continue;
+          }
+
           try {
-            const s = fs.statSync(full);
-            if (!s.isFile() || s.size > cfg.maxRead) continue;
-            const text = fs.readFileSync(full, "utf8");
+            // 注意：读到的是 searchSafe 校验过的 realpath，不是未校验的 full
+            const text = fs.readFileSync(fileReal, "utf8");
             if (text.includes("\u0000")) continue;
             const lines = text.split(/\r?\n/);
             for (let i = 0; i < lines.length && hits.length < MAX_SEARCH_HITS; i++) {
-              if (re.test(lines[i])) hits.push({ type: "content", path: full, line: i + 1, text: lines[i].slice(0, 300) });
+              if (re.test(lines[i])) hits.push({ type: "content", path: fileReal, line: i + 1, text: lines[i].slice(0, 300) });
             }
-          } catch {}
+          } catch { /* 读失败跳过，不中断搜索 */ }
         }
       }
       return { pattern: a.pattern, searched_from: start, truncated: hits.length >= MAX_SEARCH_HITS, count: hits.length, hits };
@@ -497,6 +561,11 @@ const TOOLS = {
     },
     async run(cfg, a) {
       const real = guard(cfg, a.path, "delete");
+      // 授权根是用户授予的边界本身，不能成为删除目标：
+      // full_access 下 recursive 删根会清空整个授权目录，且此后配置里的根已不存在。
+      if (cfg.roots.some(r => norm(r) === norm(real))) {
+        throw new FsError(`拒绝删除：${real} 是授权根目录本身，不允许删除`);
+      }
       if (!fs.existsSync(real)) throw new FsError(`不存在: ${real}`);
       const st = fs.statSync(real);
       if (st.isDirectory()) {

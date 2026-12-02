@@ -28,11 +28,16 @@ const TARGET = USE_EXE
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "manifest.json"), "utf8"));
 console.log(`被测对象: ${USE_EXE ? "SEA 可执行文件" : "backend 源码"}  ${TARGET.cmd}`);
 
-let pass = 0, fail = 0;
+let pass = 0, fail = 0, skipped = 0;
 const failures = [];
 function check(name, cond, detail) {
   if (cond) { pass++; console.log(`  PASS  ${name}`); }
   else { fail++; failures.push(name); console.log(`  FAIL  ${name}${detail ? "  -> " + detail : ""}`); }
+}
+/** 环境不支持时明确跳过，不伪装成通过（例：Windows 无权限创建文件符号链接） */
+function skip(name, why) {
+  skipped++;
+  console.log(`  SKIP  ${name}${why ? "  -> " + why : ""}`);
 }
 function section(t) { console.log(`\n=== ${t} ===`); }
 
@@ -395,14 +400,117 @@ function w(rel, content) {
   check("诊断日志包含脱敏载荷（external_config 可见）", stderrNew.includes("external_config"), stderrNew.slice(0, 300));
   check("诊断日志已脱敏密码", !stderrNew.includes("super-secret-pw"), stderrNew.slice(0, 300));
 
-  /* ---- 12. stdout 纪律 ---- */
-  section("12. stdout 纪律");
+  /* ---- 12. search 安全回归（v0.1.2 审查缺陷） ---- */
+  section("12. search 安全回归（黑名单 / 符号链接 / 目录边界）");
+
+  // 敏感文件与普通文件混放同一目录，确保 search 确实会遍历到它们
+  const sensDir = path.join(ROOT, "secmix");
+  fs.mkdirSync(sensDir, { recursive: true });
+  fs.writeFileSync(path.join(sensDir, ".env"), "API_KEY=sk-live-should-never-leak\n", "utf8");
+  fs.writeFileSync(path.join(sensDir, "server.pem"), "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----\n", "utf8");
+  fs.writeFileSync(path.join(sensDir, "app.conf"), "API_KEY=public-example-ok\n", "utf8");
+
+  const sEnv = await tool("search", { pattern: "API_KEY", content: true, path: sensDir }, lifecycle);
+  check("search content 不返回 .env 内容",
+    sEnv.parsed && !sEnv.parsed.hits.some(h => /\.env/.test(h.path) || /sk-live/.test(h.text || "")),
+    sEnv.text.slice(0, 400));
+  check("search content 仍能匹配同目录普通文件",
+    sEnv.parsed && sEnv.parsed.hits.some(h => h.path.endsWith("app.conf")),
+    sEnv.text.slice(0, 400));
+
+  const sPem = await tool("search", { pattern: "PRIVATE KEY", content: true, path: sensDir }, lifecycle);
+  check("search content 不返回 server.pem 内容",
+    sPem.parsed && !sPem.parsed.hits.some(h => /\.pem/.test(h.path) || /BEGIN PRIVATE KEY/.test(h.text || "")),
+    sPem.text.slice(0, 400));
+
+  const sName = await tool("search", { pattern: "env", content: false, path: sensDir }, lifecycle);
+  check("search 文件名模式不返回敏感文件路径",
+    sName.parsed && !sName.parsed.hits.some(h => /\.env/.test(h.path)),
+    sName.text.slice(0, 400));
+
+  // 符号链接文件：statSync 会跟随（v0.1.2 绕过边界的根因），lstat 不会
+  const fileLink = path.join(sensDir, "leak.conf");
+  let fileLinkOk = false;
+  try {
+    fs.symlinkSync(path.join(OUTSIDE, "outside.txt"), fileLink, "file");
+    fileLinkOk = fs.lstatSync(fileLink).isSymbolicLink();
+  } catch {}
+  if (fileLinkOk) {
+    const sLink = await tool("search", { pattern: "OUTSIDE-SECRET", content: true, path: sensDir }, lifecycle);
+    check("search content 不跟随文件符号链接读根外内容",
+      sLink.parsed && sLink.parsed.count === 0,
+      sLink.text.slice(0, 400));
+    const sLinkRead = await tool("read_file", { path: fileLink }, lifecycle);
+    check("read_file 同样拒绝文件符号链接逃逸", sLinkRead.isError === true, sLinkRead.text.slice(0, 200));
+  } else {
+    skip("search content 不跟随文件符号链接读根外内容",
+      "当前环境无创建文件符号链接权限（Windows 需开发者模式/管理员），请在 macOS/Linux 或 CI 上验证");
+  }
+
+  // 目录链接：整棵子树不能被遍历（Windows junction 无需特权，可在本机验证）
+  const dirLink = path.join(ROOT, "outdir");
+  let dirLinkOk = false;
+  try {
+    fs.symlinkSync(OUTSIDE, dirLink, process.platform === "win32" ? "junction" : "dir");
+    dirLinkOk = fs.lstatSync(dirLink).isSymbolicLink();
+  } catch {}
+  if (dirLinkOk) {
+    const sDir = await tool("search", { pattern: "outside", content: false, path: ROOT }, lifecycle);
+    check("search 不遍历指向根外的目录链接",
+      sDir.parsed && !sDir.parsed.hits.some(h => /outside\.txt/.test(h.path)),
+      sDir.text.slice(0, 400));
+  } else {
+    skip("search 不遍历指向根外的目录链接", "无法创建目录链接");
+  }
+
+  // Windows ADS：.env::$DATA 不以 .env 结尾，后缀型黑名单会被绕过
+  if (process.platform === "win32") {
+    const adsEnv = await tool("read_file", { path: path.join(sensDir, ".env::$DATA") }, lifecycle);
+    check("拒绝 Windows ADS 路径（.env::$DATA）", adsEnv.isError === true, adsEnv.text.slice(0, 200));
+    const adsPem = await tool("read_file", { path: path.join(sensDir, "server.pem::$DATA") }, lifecycle);
+    check("拒绝 Windows ADS 路径（server.pem::$DATA）", adsPem.isError === true, adsPem.text.slice(0, 200));
+  } else {
+    skip("拒绝 Windows ADS 路径（.env::$DATA）", "非 Windows 平台无此语法");
+  }
+
+  // 授权根为符号链接时不应全量误拒（根路径 realpath 修复）
+  const linkRoot = path.join(os.tmpdir(), `dbxfs-linkroot-${process.pid}-${Date.now()}`);
+  let rootLinkOk = false;
+  try {
+    fs.symlinkSync(ROOT, linkRoot, process.platform === "win32" ? "junction" : "dir");
+    rootLinkOk = fs.lstatSync(linkRoot).isSymbolicLink();
+  } catch {}
+  if (rootLinkOk) {
+    const linkConn = { provider: "dbxfs", connection: { id: "conn-link", config: { root_path: linkRoot, fs_mode: "read_only" } }, runtime: {} };
+    const viaLink = await tool("list_dir", { path: linkRoot }, linkConn);
+    check("授权根为符号链接时可正常访问（根路径 realpath）",
+      viaLink.isError !== true && !!viaLink.parsed, viaLink.text.slice(0, 300));
+    const fileViaLink = await tool("read_file", { path: path.join(linkRoot, "note.md") }, linkConn);
+    check("经符号链接根访问根内文件通过边界校验", fileViaLink.isError !== true, fileViaLink.text.slice(0, 300));
+    try { fs.unlinkSync(linkRoot); } catch {}
+  } else {
+    skip("授权根为符号链接时可正常访问", "无法创建根链接");
+  }
+
+  // delete 保护：不得删除授权根本身（独立临时根，避免测试自身被删）
+  const delRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dbxfs-delroot-"));
+  fs.writeFileSync(path.join(delRoot, "keep.txt"), "keep", "utf8");
+  const delConn = { provider: "dbxfs", connection: { id: "conn-del", config: { root_path: delRoot, fs_mode: "full_access" } }, runtime: {} };
+  const rootDel = await tool("delete", { path: delRoot, recursive: true }, delConn);
+  check("拒绝删除授权根目录本身", rootDel.isError === true, rootDel.text.slice(0, 200));
+  check("拒绝后授权根仍然存在", fs.existsSync(delRoot) && fs.existsSync(path.join(delRoot, "keep.txt")));
+  const subDel = await tool("delete", { path: path.join(delRoot, "keep.txt") }, delConn);
+  check("根内普通文件仍可正常删除", subDel.isError !== true, subDel.text.slice(0, 200));
+  fs.rmSync(delRoot, { recursive: true, force: true });
+
+  /* ---- 13. stdout 纪律 ---- */
+  section("13. stdout 纪律");
   check("stdout 只包含协议消息", stdoutClean);
   check("stderr 有日志输出", stderrText.includes("[dbxfs]"));
 
   /* ---- 汇总 ---- */
   console.log(`\n${"=".repeat(60)}`);
-  console.log(`结果: ${pass} PASS / ${fail} FAIL / 共 ${pass + fail} 项`);
+  console.log(`结果: ${pass} PASS / ${fail} FAIL / ${skipped} SKIP / 共 ${pass + fail + skipped} 项`);
   if (fail) { console.log("失败项:"); failures.forEach(f => console.log("  - " + f)); }
   console.log("=".repeat(60));
 
