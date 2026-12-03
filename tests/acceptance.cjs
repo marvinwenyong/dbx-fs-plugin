@@ -503,8 +503,67 @@ function w(rel, content) {
   check("根内普通文件仍可正常删除", subDel.isError !== true, subDel.text.slice(0, 200));
   fs.rmSync(delRoot, { recursive: true, force: true });
 
-  /* ---- 13. stdout 纪律 ---- */
-  section("13. stdout 纪律");
+  /* ---- 13. v0.1.4 审核回归（敏感文件漏项 / 悬空符号链接写入） ---- */
+  section("13. 审核回归（敏感文件漏项 / 悬空符号链接写入）");
+
+  const sec14 = path.join(ROOT, "secmix-v14");
+  fs.mkdirSync(sec14, { recursive: true });
+  const MARKER14 = "V14-SENSITIVE-MARKER";
+  const leakNames = ["id_ecdsa", "id_dsa", ".netrc", ".env-prod", ".env_prod", "credentials.json"];
+  for (const n of leakNames) {
+    fs.writeFileSync(path.join(sec14, n), `${MARKER14} in ${n}\n`, "utf8");
+  }
+  fs.writeFileSync(path.join(sec14, "public.conf"), `${MARKER14} public\n`, "utf8");
+
+  // read_file / search / safe_write 三条路径必须共用同一份黑名单判定
+  for (const n of leakNames) {
+    const p = path.join(sec14, n);
+    const before = fs.readFileSync(p, "utf8");
+    const rr = await tool("read_file", { path: p }, lifecycle);
+    check(`read_file 拒绝 ${n}`, rr.isError === true, rr.text.slice(0, 200));
+    const wr = await tool("write_file", { path: p, content: "OVERWRITTEN" }, lifecycle);
+    check(`safe_write 拒绝覆写 ${n}`, wr.isError === true, wr.text.slice(0, 200));
+    check(`拒绝后 ${n} 内容未变`, fs.readFileSync(p, "utf8") === before);
+  }
+
+  const s14 = await tool("search", { pattern: MARKER14, content: true, path: sec14 }, lifecycle);
+  check("search content 不返回 v0.1.4 补漏的敏感文件内容",
+    s14.parsed && !s14.parsed.hits.some(h => leakNames.some(n => h.path.endsWith(n))),
+    s14.text.slice(0, 600));
+  check("search content 仍返回同目录普通文件",
+    s14.parsed && s14.parsed.hits.some(h => h.path.endsWith("public.conf")),
+    s14.text.slice(0, 600));
+  const s14name = await tool("search", { pattern: "id_ecdsa", content: false, path: sec14 }, lifecycle);
+  check("search 文件名模式不返回 id_ecdsa 路径",
+    s14name.parsed && s14name.parsed.count === 0, s14name.text.slice(0, 400));
+
+  // 根内悬空符号链接 -> 根外不存在文件：v0.1.3 的 writeFileSync 会跟随并创建根外文件
+  const outsideTarget14 = path.join(OUTSIDE, "pwned-v14.txt");
+  const outsideTarget14a = path.join(OUTSIDE, "pwned-v14-append.txt");
+  try { fs.rmSync(outsideTarget14, { force: true }); fs.rmSync(outsideTarget14a, { force: true }); } catch {}
+  const dangling14 = path.join(SUB, "innocent-link-v14.txt");
+  const dangling14a = path.join(SUB, "innocent-link-v14-append.txt");
+  let danglingOk = false;
+  try {
+    fs.symlinkSync(outsideTarget14, dangling14, "file");
+    fs.symlinkSync(outsideTarget14a, dangling14a, "file");
+    danglingOk = fs.lstatSync(dangling14).isSymbolicLink() && fs.lstatSync(dangling14a).isSymbolicLink();
+  } catch {}
+  if (danglingOk) {
+    const wd = await tool("write_file", { path: dangling14, content: "PWNED-VIA-DANGLING-SYMLINK" }, lifecycle);
+    check("safe_write 拒绝经悬空符号链接写出授权根", wd.isError === true, wd.text.slice(0, 300));
+    check("覆盖模式拒绝后根外文件未被创建", !fs.existsSync(outsideTarget14));
+    const wa = await tool("write_file", { path: dangling14a, content: "PWNED-APPEND", mode: "append" }, lifecycle);
+    check("append 模式同样拒绝悬空符号链接", wa.isError === true, wa.text.slice(0, 300));
+    check("追加模式拒绝后根外文件未被创建", !fs.existsSync(outsideTarget14a));
+  } else {
+    skip("safe_write 拒绝经悬空符号链接写出授权根",
+      "当前环境无法创建文件符号链接（Windows 需开发者模式/管理员）");
+    skip("append 模式同样拒绝悬空符号链接", "同上");
+  }
+
+  /* ---- 14. stdout 纪律 ---- */
+  section("14. stdout 纪律");
   check("stdout 只包含协议消息", stdoutClean);
   check("stderr 有日志输出", stderrText.includes("[dbxfs]"));
 

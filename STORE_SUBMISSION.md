@@ -2,11 +2,12 @@
 
 本文件记录把 `com.mawen.dbxfs` 上架到 DBX 官方商店需要做的事。
 
-**当前状态：0.1.3 已发布 Release，候选材料已填 CI 真实哈希，待更新 PR #571 并回复复审。**
-0.1.2 已提交商店 PR [`t8y2/dbx-store#571`](https://github.com/t8y2/dbx-store/pull/571)，
-官方审查在隔离沙箱复现了 `search` 绕过敏感文件黑名单与目录边界的缺陷，要求修复后
-回复本 PR 复审。0.1.3 已修复该缺陷并补回归测试，Release 资产齐全，候选 JSON 已按
-CI 实际哈希填写并通过三重核对。
+**当前状态：0.1.3 复审被打回；0.1.4 代码修复与本地自测已完成，尚未推送、未打 Release、未更新 PR #571。**
+PR [`t8y2/dbx-store#571`](https://github.com/t8y2/dbx-store/pull/571) 的 2026-12-03
+复审确认 0.1.3 的 `search` P0 已真实修好，但又复现两个缺陷：敏感文件黑名单漏项
+（`id_ecdsa` / `id_dsa` / `.netrc` / `.env-prod` 等）、`write_file` 经悬空符号链接写出授权根。
+0.1.4 已修复，验收 107/107 通过，旧版反向验证 20 项 FAIL。**按用户要求，等明天上班后再 PR**；
+仓库内 0.1.4 候选 JSON 目前是不可提交的占位值，必须等 Release CI 产出真实哈希后回填。
 
 > 上架 PR 提交到 [`t8y2/dbx-store`](https://github.com/t8y2/dbx-store)，**不是** `t8y2/dbx`。
 > 后者只接受插件 Host、Manifest/Marketplace Schema、SDK、CLI、Packager、文档与官方示例的修改。
@@ -37,18 +38,23 @@ CI 实际哈希填写并通过三重核对。
 | `.dbx-store.json` | ✅ 已建（name/description/tags/permissions/license/releaseNotes） |
 | `release-candidates.json` 结构 | ✅ 0.1.3 起符合同步器断言（plugin 对象 + artifacts 数组） |
 | `LICENSE` | ✅ 0.1.3 补 MIT 全文 |
-| darwin / linux 目标产物 | ⬜ 仅 windows-x64（已验证）；workflow 内留了 matrix 扩展注释 |
-| 真实 DBX 安装验证 | ⬜ 需人工按 README §6.1 执行（0.1.3 重装后跑 permission_status 闭环） |
+| darwin / linux 目标产物 | ⬜ 仅 windows-x64（已验证）；PR 描述必须写明平台范围；workflow 内留了 matrix 扩展注释 |
+| 真实 DBX 安装验证 | ⬜ 需人工按 README §6.1 执行（0.1.4 重装后跑 permission_status 闭环） |
+| 0.1.4 Release CI 哈希 | ⬜ 待发布 Release 后回填（当前候选文件为占位值，**禁止直接 PR**） |
+| namespace 一致性 | ⬜ PR 描述需确认插件 id `com.mawen.dbxfs`、publisher `mawen`、manifest 三处一致；若 `mawen` 是发布者 ID，保持 `unverified` |
 
 ## 步骤
 
-1. **推送源码到 GitHub 主仓**（详见 `PUBLISH-GITHUB.md`）：本次为 0.1.3 修复提交
-2. **打 GitHub Release**（tag `v0.1.3`）：workflow 自动构建候选包、跑验收、生成并上传 `release-candidates.json`
-3. **读取 Release 真实哈希并更新 PR #571 的候选文件**
+1. **推送源码到 GitHub 主仓**（详见 `PUBLISH-GITHUB.md`）：本次为 0.1.4 修复提交，先本地提交，等上班后再 `git push main`
+2. **打 GitHub Release**（tag `v0.1.4`）：workflow 自动构建候选包、跑验收、生成并上传 `release-candidates.json`
+3. **读取 Release 真实哈希并回填候选文件**
    - `.artifact.json` 与 `release-candidates.json` 交叉核对一致
-   - 替换 `candidates/com.mawen.dbxfs.json` 的 version / url / sha256 / size
+   - 回填 `release-candidates.json` 与 `store-submission/candidates/com.mawen.dbxfs.json` 的 version / url / sha256 / size
    - 用 `verify_release_assets.py` 校验候选与 Release 资产一致后再提交
-4. **在 PR #571 回复复审**，说明修复内容与验证证据
+4. **更新 PR #571 的候选文件并回复复审**
+   - fork 中 `automation/plugin-sources.json` 只追加一条，**不要整文件覆盖** main 新增的 10 条 source
+   - 恢复 `any-stories` 前一行缩进
+   - PR 描述补充：仅 windows-x64；namespace 三处一致；0.1.4 安全修复与 107 项测试
 5. **等待 DBX Store 审核并签名**
    - 由 Store 用官方仓库密钥统一 Ed25519 签名
    - 审核通过前**不要**自行填写 `signingKeyId` 或 `verified: true`
@@ -66,16 +72,20 @@ CI 实际哈希填写并通过三重核对。
 ## 本地候选包与 Release 实际值
 
 ```
-# 本地构建（Node 24.14.0，仅参考）
-dist/com.mawen.dbxfs-0.1.3-windows-x64.dbxp        34,380,277 字节
-sha256: 72f0a04de38c008b215af2ae320740f473645f08d035e9beb95344d63f495e37
+# 本地构建（Node 22.22.2，0.1.4，仅参考；不可用于商店候选）
+dist/com.mawen.dbxfs-0.1.4-windows-x64.dbxp        34,383,344 字节
+sha256: 706bcaefeee7c61d90f59aa7ceaf70157077435603703c191a22e8d7eda77506
 
-# Release v0.1.3 CI 产物（Node 22，商店候选使用此值）
+# Release v0.1.4 CI 产物（Node 22，商店候选使用此值）
+⬜ 尚未发布；候选 JSON 当前为 CI_SHA256_PLACEHOLDER / size 0，禁止直接 PR
+
+# 历史：Release v0.1.3 CI 产物（复审打回，不再作为候选）
 com.mawen.dbxfs-0.1.3-windows-x64.dbxp             34,439,543 字节
 sha256: 6b46cc6c585273a266f4717cf4cab05378986e43a9f7c86a1a7dced80e02e0d5
 ```
 
-已做三重核对：候选 JSON = Release `.artifact.json` = 下载包实算 sha256，三者一致。
+0.1.3 曾做三重核对：候选 JSON = Release `.artifact.json` = 下载包实算 sha256，三者一致。
+0.1.4 必须在 Release 后对 CI 产物重做同样的三重核对。
 
 该包为**未签名审核候选包**，本地安装需在 DBX 插件中心开启「允许安装未签名开发包」。
 `.dbxp` 二进制**不进入 git 历史**（`.gitignore` 排除 `dist/`），只作为 Release 资产发布。
@@ -91,4 +101,5 @@ sha256: 6b46cc6c585273a266f4717cf4cab05378986e43a9f7c86a1a7dced80e02e0d5
 | 0.1.0 | 已废弃 | `initialize` 返回的 `capabilities` 误用对象而非字符串数组，DBX 报 `invalid 'capabilities': expected an array of strings`，工具未暴露 |
 | 0.1.1 | 已安装但授权不可用 | 修复 capabilities 后工具可见，但 `connection/test` 报「未配置 root_path」——DBX 真实载荷把授权配置放在 `connection.external_config` 里，平铺查找落空 |
 | 0.1.2 | 已提交 PR #571，审查未通过 | 授权配置改为递归查找（优先 `connection` 子树），修复 `provider.id` 抢先导致的 session 键错配；新增脱敏诊断日志；验收测试 68 项。**官方审查发现 `search` 绕过敏感文件黑名单与目录边界，必须修复后才能签名上架** |
-| 0.1.3 | **当前候选** | 修复 `search` 旁路（`searchSafe()`：lstat 跳符号链接 + realpath 边界 + 黑名单）；加固授权根 realpath、delete 根保护、Windows ADS 拦截；补 MIT LICENSE；修正 `release-candidates.json` 结构；验收测试 82 项 |
+| 0.1.3 | 已发布，复审打回 | 修复 `search` 旁路（`searchSafe()`：lstat 跳符号链接 + realpath 边界 + 黑名单）；加固授权根 realpath、delete 根保护、Windows ADS 拦截；补 MIT LICENSE；修正 `release-candidates.json` 结构；验收测试 82 项。复审又发现黑名单漏项与悬空链接写出 |
+| 0.1.4 | **本地修复完成，待 PR** | 黑名单统一为 `isDeniedName()` 模式判定，覆盖 `id_ecdsa`/`id_dsa`/`.netrc`/`.env-prod`/`.env_prod`/`credentials*`；`write_file` 用 `lstat` + `O_NOFOLLOW` 拒绝悬空符号链接写出授权根；验收 107 项，旧版反向验证 20 项 FAIL；Release CI 哈希待回填 |

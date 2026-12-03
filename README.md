@@ -106,14 +106,15 @@ dbx-plugin package . --target windows-x64 --output-dir dist
 
 构建产物：
 - `bin/windows-x64/dbxfs.exe` — 约 87 MB，内含 Node 运行时
-- `dist/com.mawen.dbxfs-0.1.3-windows-x64.dbxp` — 约 35 MB 安装包
+- `dist/com.mawen.dbxfs-0.1.4-windows-x64.dbxp` — 约 35 MB 安装包（版本号随 manifest 递增）
 - `dist/*.artifact.json` — target / url / sha256 / size
 
 **可复现性**：`useCodeCache` 固定为 `false`（V8 代码缓存含非确定内容，开启它会导致同一份源码每次构建出的字节不同）。相同源码 + 相同 node 版本 ⇒ `.dbxp` 字节一致。
 
 ### 验收状态
 
-`tests/acceptance.cjs` 覆盖 82 项，**源码模式与 SEA 产物模式均 82/82 通过**：
+`tests/acceptance.cjs` 覆盖 **107 项**（0.1.4 新增第 13 章审核回归 25 项），
+源码模式 **107/107 通过**；SEA 产物模式在发布前复测，历史版本均为 82/82 或 68/68 通过：
 
 | 维度 | 覆盖内容 |
 |---|---|
@@ -123,6 +124,7 @@ dbx-plugin package . --target windows-x64 --output-dir dist
 | 读写删功能 | 分段读、追加、自动建父目录、唯一性校验、replace_all、删文件/空目录 |
 | 安全 | `..` 穿越、授权外绝对路径、符号链接逃逸、.key/dbx.db/.env 拒绝读写、delete 拒绝授权根 |
 | search 旁路回归 | 内容/文件名搜索不外泄 `.env`/`server.pem`、不跟随文件符号链接、不遍历目录链接、Windows ADS 拒绝、根为符号链接时可用 |
+| v0.1.4 审核回归 | `id_ecdsa`/`id_dsa`/`.netrc`/`.env-prod`/`.env_prod`/`credentials.json` 读写全拒；`search` 不返回；`safe_write` overwrite/append 均拒绝悬空符号链接写出授权根 |
 | 限额 | max_read/max_write 超限拒绝、list 500 截断、search 200 截断 |
 | 降级 | 无 root_path 时 granted=false 且操作被拒、未知工具 isError |
 | 并发 | 5 并发请求 id 不错配 |
@@ -148,7 +150,7 @@ dbx-plugin package . --target windows-x64 --output-dir dist
 **安装步骤（4 步，缺一不可）：**
 
 1. DBX → 插件中心 → 设置 → 开启 **「允许安装未签名开发包」**
-2. 插件中心 → 安装本地包 → 选择 `dist/com.mawen.dbxfs-0.1.3-windows-x64.dbxp`
+2. 插件中心 → 安装本地包 → 选择 `dist/com.mawen.dbxfs-0.1.4-windows-x64.dbxp`
 3. **新建连接**：新建连接 → 类型选 **「本地文件系统（授权目录）」** → 填 `root_path`（授权根目录）与 `fs_mode` → 点「测试」应返回"授权目录可用" → 保存并**保持该连接处于打开状态**
 4. 插件中心 → 已安装 → **内置 AI 工具** → 打开本插件的开关（仅安装不会暴露任何工具）
 
@@ -173,7 +175,8 @@ dbx-plugin package . --target windows-x64 --output-dir dist
 
 - **仅在 Windows x64 验证**。SEA 产物按平台构建，上架前需补 `darwin-x64` / `darwin-arm64` / `linux-x64` 目标
 - **0.1.1 的授权解析缺陷已在真实安装中暴露并修复**：2026-11-20 安装 0.1.1 后 `connection/test` 报「未配置 root_path」，根因是 DBX 真实载荷（`host.rs` 的 `plugin_connection_params`）把授权配置放在 `connection.external_config` 里，而实现只做平铺查找。0.1.2 已改为递归查找并修复 `provider.id` 抢先导致的 session 键错配。
-- **0.1.2 的 `search` 旁路已在官方审查中暴露并修复**：`search` 未走 `guard()`，`statSync` 又跟随符号链接，内容搜索可返回 `.env`、私钥与根外链接目标。0.1.3 已加 `searchSafe()`（lstat + realpath + 黑名单）并补 14 项回归断言。**当前候选为 0.1.3，需重装**
+- **0.1.2 的 `search` 旁路已在官方审查中暴露并修复**：`search` 未走 `guard()`，`statSync` 又跟随符号链接，内容搜索可返回 `.env`、私钥与根外链接目标。0.1.3 已加 `searchSafe()`（lstat + realpath + 黑名单）并补 14 项回归断言。
+- **0.1.4 复审修复**：黑名单改为 `isDeniedName()` 统一模式判定，覆盖 `id_ecdsa`/`id_dsa`/`.netrc`/`.env-prod`/`.env_prod`/`credentials*`；`write_file` 用 `lstat` + `O_NOFOLLOW` 拒绝悬空符号链接写出授权根。验收 107 项，旧版反向验证 20 项 FAIL。**当前开发版本为 0.1.4，Release 候选待 CI 哈希回填**
 - `picker: { kind: "directory" }` 仅桌面端有效；Web 宿主拿不到客户端路径，需手填
 - 无 UI 工作台（纯 Sidecar 插件），所有交互通过 AI 工具完成
 

@@ -20,7 +20,7 @@
  *
  * 环境变量：
  *   GITHUB_REPOSITORY   owner/repo，用于拼 Release 下载地址
- *   RELEASE_TAG         Release 的 tag（如 v0.1.3），缺省时用 version
+ *   RELEASE_TAG         Release 的 tag（如 v0.1.4），缺省时用 version
  *
  * 产物：<distDir>/release-candidates.json
  */

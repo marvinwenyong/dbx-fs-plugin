@@ -2,6 +2,54 @@
 
 本插件遵循语义化版本。已发布资产不可覆盖；任何字节变化必须递增版本并重新审核。
 
+## [0.1.4] - 2026-12-03
+
+**复审打回后的安全修复版。** 官方 2026-12-03 复审确认 0.1.3 的 `search` P0 已真实修好，
+但隔离沙箱又复现了两个可读写的安全缺陷，签名上架前必须修复。
+
+### 安全修复
+
+- **敏感文件黑名单漏项**：0.1.3 的 `DENY_FILE` 只枚举了 `id_rsa` / `id_ed25519`，
+  漏掉 `id_ecdsa`、`id_dsa`；`.env(\.|$)` 不覆盖 `.env-prod` / `.env_prod`；
+  也没有 `.netrc` 与 `credentials*`。审查实测 `read_file` / `search {content:true}`
+  能返回这些文件内容，`safe_write` 下 `write_file` 还能覆写 `.env-prod`。
+  修复：删除枚举式 `DENY_FILE`，改为 `isDeniedName()` 统一按 basename 模式判定
+  （`id_*`、`.env*`、`.netrc*`、`credentials*`、私钥/证书后缀、凭据关键字等），
+  `guard()` 与 `searchSafe()` 共用同一函数，不再出现两条路径规则不一致。
+- **`write_file` 经悬空符号链接写出授权根**：根内 `innocent-link.txt -> 根外不存在文件`
+  时，`realpathSecure()` 对不存在目标回退到最近存在的父目录，边界校验看似通过，
+  而 `writeFileSync()` 会跟随最后一段链接，在根外创建并写入文件。审查在
+  `safe_write` 下实测写入 `PWNED-VIA-DANGLING-SYMLINK` 成功。
+  修复：
+  - `guard(..., "write")` 用 `lstat` 拒绝目标是符号链接（含悬空链接）；
+  - 新增 `resolveWriteTarget()`：父目录 realpath 边界校验、创建父目录前校验最近存在祖先、
+    最后一段再次 `lstat` 拒绝符号链接；
+  - 新增 `writeAllNoFollow()`：用 `O_NOFOLLOW | O_CREAT | O_WRONLY` 打开文件并循环写满，
+    `edit_file` 也改用同一写入函数，避免读写两条路径再次分叉。
+    Windows 的 Node 未提供 `O_NOFOLLOW`，以 `lstat` + open 后二次确认为准。
+
+### 验证
+
+- 验收测试 82 → **107 项**，新增第 13 章「审核回归」共 25 项：
+  - `id_ecdsa` / `id_dsa` / `.netrc` / `.env-prod` / `.env_prod` / `credentials.json`
+    的 `read_file` 拒绝、`safe_write` 写入拒绝、内容未变（18 项）；
+  - `search content` 不返回上述文件内容、普通文件仍能命中、文件名模式不返回 `id_ecdsa`（3 项）；
+  - `safe_write` 下 overwrite 与 append 两种模式均拒绝悬空符号链接，根外目标未被创建（4 项）。
+- **反向变异自检**：用 0.1.3 源码（git HEAD）跑同一套 107 项测试，
+  **87 PASS / 20 FAIL**，逐条复现上述漏项与悬空链接写出；换回 0.1.4 后 **107/107 通过，0 SKIP**。
+- 源码模式与 SEA 产物模式均 **107/107 通过，0 SKIP**。
+- 本地构建（Node 22.22.2）：sha256 `706bcaefeee7c61d90f59aa7ceaf70157077435603703c191a22e8d7eda77506`，
+  34,383,344 字节。**仅供本地参考；商店候选必须等 Release CI 产物后回填。**
+
+### 发布待办（不在本次本地修复范围）
+
+- 推送 `main` + tag `v0.1.4`，创建 Release，等待 CI 产出三资产；
+- 用 Release 上的真实 `sha256` / `size` 回填
+  `release-candidates.json` 与 `store-submission/candidates/com.mawen.dbxfs.json`；
+- 更新 PR #571 的候选文件；`automation/plugin-sources.json` 只追加一条、不整文件覆盖，
+  恢复 `any-stories` 前一行缩进；PR 描述补充仅 windows-x64 与 namespace 归属确认。
+- 候选哈希尚未产生，仓库内 0.1.4 候选文件是占位值，**不可直接提交 PR**。
+
 ## [0.1.3] - 2026-12-02
 
 **安全修复版。** DBX Store 官方审查在隔离沙箱运行包内后端，实测复现：

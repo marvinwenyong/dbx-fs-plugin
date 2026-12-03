@@ -37,32 +37,41 @@
   用 0.1.2 旧源码反向验证，10 项 FAIL，证明测试能抓到该缺陷
 - 源码模式与 SEA 产物模式均 **82/82 通过，0 SKIP**
 
-**待执行**
+**2026-12-03 复审补充：0.1.3 被打回，0.1.4 已本地修复并自测通过**
 
-1. 推送 0.1.3 修复到 GitHub `main`，打 tag `v0.1.3`（§1、§2）
-2. 在网页创建 Release `v0.1.3`，等 CI 产出 3 个资产（§2）
-3. 读 Release 真实哈希，更新 PR #571 的 `candidates/com.mawen.dbxfs.json`（§3）
-4. 在 PR #571 回复复审说明（§3.6）
+- 复审确认 0.1.3 的 `search` P0 已真实修好，但又发现两个可复现缺陷：
+  1. 敏感文件黑名单漏项（`id_ecdsa` / `id_dsa` / `.netrc` / `.env-prod` / `credentials*` 等可被读、搜、覆写）；
+  2. `write_file` 可经悬空符号链接写出授权根。
+- 0.1.4 修复：`isDeniedName()` 统一 basename 模式判定；`write_file` 用 `lstat` + 父目录 realpath + `O_NOFOLLOW` 拒绝符号链接（overwrite/append 全覆盖）。
+- 验收测试 82 → **107 项**；用 0.1.3 源码反向跑新测试 **20 项 FAIL**，换回 0.1.4 后 **107/107 通过**。
+
+**待执行（用户要求明天上班后再 PR，当前不要推送 PR / 不要更新 fork）**
+
+1. 提交 0.1.4 修复到 GitHub `main`，打 tag `v0.1.4`（§1、§2）
+2. 网页创建 Release `v0.1.4`，等 CI 产出 3 个资产（§2）
+3. 读 Release 真实哈希，回填 `release-candidates.json` 与 `store-submission/candidates/com.mawen.dbxfs.json`（§3）
+4. 更新 PR #571 候选文件并回复复审；`automation/plugin-sources.json` 只追加一条、不整文件覆盖，恢复 `any-stories` 前一行缩进；PR 描述补充仅 windows-x64、namespace 三处一致（§3.6）
+5. 0.1.4 候选文件当前是占位 sha256/size，**不可直接提交 PR**
 
 ## 1. 推送到 GitHub
 
 ```bash
 cd /f/Applications/DBX/dbx-fs-plugin
 git push https://github.com/marvinwenyong/dbx-fs-plugin.git main:main
-git push https://github.com/marvinwenyong/dbx-fs-plugin.git v0.1.3
+git push https://github.com/marvinwenyong/dbx-fs-plugin.git v0.1.4
 ```
 
 > Gitee 镜像（可选）：在 Gitee 建公开仓 `workbuddy-projects/dbx-plugin-fs` 后
 > `git remote add gitee git@gitee.com:workbuddy-projects/dbx-plugin-fs.git && git push gitee main`。
 > 商店同步只认 GitHub，Gitee 仅作备份。
 
-## 2. 打 Release（tag v0.1.3）
+## 2. 打 Release（tag v0.1.4）
 
 tag 推送后在 GitHub 网页 **Releases → Draft a new release**：
 
-- Choose a tag: `v0.1.3`
-- Title: `v0.1.3`
-- Description 粘贴（或精简）`CHANGELOG.md` 的 0.1.3 段（务必包含安全修复说明）
+- Choose a tag: `v0.1.4`
+- Title: `v0.1.4`
+- Description 粘贴（或精简）`CHANGELOG.md` 的 0.1.4 段（务必包含两项新安全修复与 107 项测试证据）
 - **Publish release**
 
 发布后 workflow `Release DBX plugin` 自动跑：构建 → 82 项验收（源码 + 产物双模式）→ 生成候选清单 → 上传。
@@ -70,8 +79,8 @@ tag 推送后在 GitHub 网页 **Releases → Draft a new release**：
 
 | 资产 | 说明 |
 |---|---|
-| `com.mawen.dbxfs-0.1.3-windows-x64.dbxp` | 未签名候选包 |
-| `com.mawen.dbxfs-0.1.3-windows-x64.artifact.json` | target/url/sha256/size |
+| `com.mawen.dbxfs-0.1.4-windows-x64.dbxp` | 未签名候选包 |
+| `com.mawen.dbxfs-0.1.4-windows-x64.artifact.json` | target/url/sha256/size |
 | `release-candidates.json` | 商店同步器读取的候选清单（新结构：plugin 对象 + artifacts 数组） |
 
 若 workflow 失败，先看 Actions 日志；最常见是验收测试或打包步骤，本地可复现：
@@ -88,10 +97,9 @@ tag 推送后在 GitHub 网页 **Releases → Draft a new release**：
 后在网页上逐个 "Add file → Create new file" 创建（文件名和路径见各小节标题），
 然后开 PR 到 `t8y2/dbx-store:main`。
 
-**0.1.3 的 sha256 / size 已填 Release `v0.1.3` 的 CI 实际值**：
-`6b46cc6c585273a266f4717cf4cab05378986e43a9f7c86a1a7dced80e02e0d5` / `34439543` 字节。
-已做三重核对：候选 JSON = Release `.artifact.json` = 下载包实算 sha256，三者一致。
-（本地 Node 24 构建值为 `72f0a04d...` / `34380277`，与 CI 不同，**未使用**。）
+**0.1.4 的 sha256 / size 尚未产生**：仓库内候选文件目前是占位值，必须等 Release `v0.1.4`
+的 CI 产物出来后回填，再做三重核对（候选 JSON = Release `.artifact.json` = 下载包实算 sha256）。
+0.1.3 的 CI 值为 `6b46cc6c...` / `34439543` 字节，**仅作历史记录，不能用于 0.1.4 候选**。
 
 > 0.1.2 的提交已用 dbx-store 官方 `scripts/validate.mjs` 实跑验证：112 个插件元数据全部通过，
 > 候选正确进入 `awaiting DBX Store signing` 状态。0.1.3 提交前同样要跑一遍。
@@ -110,8 +118,8 @@ validate.mjs 硬性要求：候选文件的 publisher 必须是已注册的发�
 
 ### 3.2 `candidates/com.mawen.dbxfs.json`（版本候选）
 
-**文件名必须与插件 id 一致。** `sha256` 与 `size` 已填 Release `v0.1.3` 上
-workflow 实际产出的值（CI 用 Node 22 构建，与本地字节不同，**不能用本地值**）。
+**文件名必须与插件 id 一致。** 0.1.4 的 `sha256` 与 `size` 待 Release CI 产出后回填
+（CI 用 Node 22 构建，与本地字节不同，**不能用本地值**）；下面示例中的占位值不可直接提交。
 完整文件见 `store-submission/candidates/com.mawen.dbxfs.json`：
 
 ```json
@@ -119,16 +127,16 @@ workflow 实际产出的值（CI 用 Node 22 构建，与本地字节不同，**
   "schemaVersion": 1,
   "id": "com.mawen.dbxfs",
   "publisher": "mawen",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "name": "DBX File System",
   "description": "Gives the DBX built-in AI assistant file capabilities inside an authorized directory: list directories, read files, search content, precise edits, delete. Three permission tiers, sensitive-file denylist, symlink escape protection, and an audit log.",
-  "icon": "https://raw.githubusercontent.com/marvinwenyong/dbx-fs-plugin/v0.1.3/assets/plugin.svg",
+  "icon": "https://raw.githubusercontent.com/marvinwenyong/dbx-fs-plugin/v0.1.4/assets/plugin.svg",
   "tags": ["files", "developer-tools", "ai", "mcp", "productivity"],
   "permissions": [],
-  "source": "https://github.com/marvinwenyong/dbx-fs-plugin/tree/v0.1.3",
+  "source": "https://github.com/marvinwenyong/dbx-fs-plugin/tree/v0.1.4",
   "homepage": "https://github.com/marvinwenyong/dbx-fs-plugin",
   "license": "MIT",
-  "releaseNotes": "安全修复版。修复 search 内容模式绕过敏感文件黑名单与目录边界的问题（旧版可搜出 .env 密钥、私钥文件内容与符号链接指向的根外文件）。现在 search 每个条目都执行 lstat 跳过符号链接、realpath 边界校验与敏感文件黑名单。同时加固：授权根路径 realpath、拒绝删除授权根、拦截 Windows NTFS 备用数据流路径。补 MIT LICENSE。",
+  "releaseNotes": "安全修复版（0.1.4）。修复敏感文件黑名单漏项（id_ecdsa/id_dsa/.netrc/.env-prod/.env_prod/credentials*）与 write_file 经悬空符号链接写出授权根；黑名单统一为 isDeniedName() 模式判定，写入用 lstat + 父目录 realpath + O_NOFOLLOW。验收测试 107 项，旧版反向验证 20 项 FAIL。",
   "localizations": {
     "zh-CN": {
       "name": "DBX 文件系统",
@@ -138,9 +146,9 @@ workflow 实际产出的值（CI 用 Node 22 构建，与本地字节不同，**
   "targets": [
     {
       "target": "windows-x64",
-      "url": "https://github.com/marvinwenyong/dbx-fs-plugin/releases/download/v0.1.3/com.mawen.dbxfs-0.1.3-windows-x64.dbxp",
-      "sha256": "6b46cc6c585273a266f4717cf4cab05378986e43a9f7c86a1a7dced80e02e0d5",
-      "size": 34439543
+      "url": "https://github.com/marvinwenyong/dbx-fs-plugin/releases/download/v0.1.4/com.mawen.dbxfs-0.1.4-windows-x64.dbxp",
+      "sha256": "CI_SHA256_PLACEHOLDER",
+      "size": 0
     }
   ]
 }
@@ -230,6 +238,37 @@ Release: v0.1.3（3 个资产，CI Node 22 构建）
 候选哈希已按 Release 实际 artifact.json 填写。
 ```
 
+### 3.6b 0.1.4 复审回复模板（覆盖上面 3.6 的 0.1.3 旧回复）
+
+```
+感谢复审。上一轮 P0（search 绕过黑名单与目录边界）确认已修好；本轮两个新缺陷已在 v0.1.4 修复。
+
+1) 敏感文件黑名单漏项
+实测可复现：id_ecdsa / id_dsa / .netrc / .env-prod / .env_prod 可被 read_file 与
+search {content:true} 返回，safe_write 下 write_file 还能覆写 .env-prod。
+根因：DENY_FILE 枚举个别名字，.env(\.|$) 也不覆盖 - / _ 变体。
+修复：改为 isDeniedName() 按 basename 模式判定（id_* / .env* / .netrc* /
+credentials* / 私钥证书后缀 / 凭据关键字），guard() 与 searchSafe() 共用同一函数。
+回归：18 项读写拒绝对 + 3 项搜索断言。
+
+2) write_file 经悬空符号链接写出授权根
+实测可复现：根内 innocent-link.txt -> 根外不存在文件，safe_write 下写入成功并在根外创建 PWNED 文件。
+根因：realpathSecure() 对不存在目标回退到最近存在的父目录，writeFileSync() 跟随最后一段链接。
+修复：guard(write) 用 lstat 拒绝符号链接；resolveWriteTarget() 校验父目录 realpath 边界、
+最后一段再 lstat；writeAllNoFollow() 用 O_NOFOLLOW|O_CREAT|O_WRONLY 打开，
+edit_file 也走同一写入函数。overwrite/append 两种模式均补回归测试。
+
+验证：82 → 107 项验收测试；用 v0.1.3 源码反向跑新测试 20 项 FAIL，
+换回 v0.1.4 后 107/107 通过（源码模式；SEA 产物模式发布前复测）。
+平台范围：当前仅 windows-x64，已在 PR 与 README 明确标注。
+命名空间：插件 id com.mawen.dbxfs、publisher mawen、manifest 三处一致；
+若 mawen 是发布者 ID，保持 unverified，不自行填 signingKeyId/verified。
+合并冲突：automation/plugin-sources.json 只追加一条，不整文件覆盖 main 新增的 10 条 source，
+并恢复 any-stories 前一行缩进。
+
+Release: v0.1.4；候选哈希以 Release 上 release-candidates.json 的 CI 实际值为准。
+```
+
 ### 3.5 提交后会发生什么
 
 1. CI 校验候选文件；**保持红色 `open candidate(s) awaiting DBX Store signing` 是设计如此**（签名前故意阻断合并）
@@ -253,6 +292,6 @@ Release: v0.1.3（3 个资产，CI Node 22 构建）
 ## 5. 后续版本更新
 
 1. 改代码 → 验收 → bump `manifest.json` 与 `backend/dbxfs.cjs` 的版本 → 更新 CHANGELOG
-2. `git tag v0.1.3 && git push github v0.1.3` → 发 Release
+2. `git tag v0.1.4 && git push github v0.1.4` → 发 Release
 3. workflow 自动构建上传；已注册 `autoUpdate: true` 的仓库由同步器自动建候选 PR
 4. 等审核签名合并。**每次更新必须新版本号，已发布资产不可覆盖。**

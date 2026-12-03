@@ -34,7 +34,7 @@ const readline = require("node:readline");
 /* ------------------------------ 常量 ------------------------------ */
 
 const PLUGIN_ID = "com.mawen.dbxfs";
-const PLUGIN_VERSION = "0.1.3";
+const PLUGIN_VERSION = "0.1.4";
 const SIDECAR_PROTOCOL_VERSION = 1;
 
 /**
@@ -59,16 +59,37 @@ const MAX_SEARCH_HITS = 200;
 const DEFAULT_READ_LINES = 2000;
 
 /**
- * 敏感文件黑名单。所有读取路径（read_file / search / stat 之外的读）都必须过这里，
- * 不能只在 read_file 里查——v0.1.2 的 search 就是漏了这道检查，导致密钥内容被搜出来。
- * .env 用 /\.env(\.|$)/ 而非 /\.env$/，覆盖 .env.local / .env.production 这类变体。
+ * 敏感文件判定：按 basename 的前缀/后缀匹配，而不是枚举个别文件名。
+ *
+ * v0.1.3 的教训：DENY_FILE 只枚举了 id_rsa / id_ed25519，漏掉 id_ecdsa、id_dsa；
+ * .env(\.|$) 又不覆盖 .env-prod / .env_prod。审查实测这些文件能被 read_file /
+ * search 原样返回、write_file 覆写。改为按模式匹配后，任何 id_* 私钥变体、
+ * .env* 变体都会被拦，不再逐个补名字。
+ *
+ * 所有路径（read_file / search / write_file / edit_file）必须共用这一判定，
+ * 不允许各自实现一套——两条路径规则不一致正是这个缺陷反复出现的根因。
  */
-const DENY_FILE = [
-  /\.key$/i, /\.pem$/i, /\.pfx$/i, /\.p12$/i, /\.jks$/i, /\.keystore$/i,
-  /\.dpapi$/i, /\.ppk$/i, /\.gpg$/i, /\.asc$/i,
-  /credential/i, /secret/i, /passwd/i, /\.env(\.|$)/i, /id_rsa/i, /id_ed25519/i,
-  /^dbx\.db/i, /\.db-wal$/i, /\.db-shm$/i,
+const DENY_SUFFIX = [
+  ".pem", ".key", ".pfx", ".p12", ".jks", ".keystore", ".dpapi",
+  ".ppk", ".gpg", ".asc", ".db-wal", ".db-shm",
 ];
+const DENY_PREFIX = [
+  "id_",          // id_rsa / id_ed25519 / id_ecdsa / id_dsa / id_* 任何变体
+  ".env",         // .env / .env-prod / .env_prod / .env.local
+  ".netrc",       // 凭据文件
+  "credentials",  // credentials.json / credentials-*.txt
+  "dbx.db",       // dbx 自身数据库
+];
+const DENY_SUBSTR = ["credential", "secret", "passwd", "password", "private_key"];
+
+function isDeniedName(name) {
+  const s = String(name || "").toLowerCase();
+  if (!s) return false;
+  if (DENY_SUFFIX.some(x => s.endsWith(x))) return true;
+  if (DENY_PREFIX.some(x => s.startsWith(x))) return true;
+  if (DENY_SUBSTR.some(x => s.includes(x))) return true;
+  return false;
+}
 
 /**
  * Windows NTFS 备用数据流（ADS）检测：`.env::$DATA`、`.env:stream` 这类写法
@@ -306,10 +327,9 @@ function guard(cfg, p, need) {
     throw new FsError(`拒绝访问：${rp} 不在授权目录内（授权根：${cfg.roots.join(", ")}）`);
   }
   const base = path.basename(real);
-  const baseRaw = path.basename(rp);
-  const denied = DENY_FILE.find(re => re.test(real) || re.test(base) || re.test(baseRaw));
-  if (denied) {
-    throw new FsError(`拒绝访问：${base} 是敏感文件（${denied}），禁止读取和写入`);
+  // 统一判定：realpath 结果与原始输入的 basename 都要查，防止"改名链接"绕过
+  if (isDeniedName(base) || isDeniedName(path.basename(rp))) {
+    throw new FsError(`拒绝访问：${base} 是敏感文件（密钥/证书/凭据），禁止读取和写入`);
   }
   if (need === "write" && cfg.mode === "read_only") {
     throw new FsError("权限不足：当前连接模式为 read_only，未赋予写权限。请在连接配置中把 fs_mode 改为 safe_write。");
@@ -317,7 +337,81 @@ function guard(cfg, p, need) {
   if (need === "delete" && cfg.mode !== "full_access") {
     throw new FsError(`权限不足：删除/移动需要 full_access 模式，当前连接为 ${cfg.mode}。`);
   }
+  if (need === "write") {
+    // realpathSecure 对不存在的目标会回退到最近存在的父目录；如果最后一段本身是
+    // 悬空符号链接，realpath 看起来仍在根内，但 writeFileSync 会跟随链接写到根外。
+    // v0.1.4：写入目标一律不允许是符号链接（包括悬空链接）。
+    let lst;
+    try { lst = fs.lstatSync(rp); }
+    catch (e) { if (e.code !== "ENOENT") throw new FsError(`无法检查写入目标: ${e.message}`); }
+    if (lst && lst.isSymbolicLink()) {
+      throw new FsError(`拒绝写入：${rp} 是符号链接，禁止通过链接写入（包括悬空链接）`);
+    }
+  }
   return real;
+}
+
+/**
+ * write_file 专用目标解析：在 guard() 的边界/黑名单检查之上，再处理
+ * 「父目录解析」和「最后一段符号链接」两个写入特有的逃逸点。
+ *
+ * v0.1.4 审核实测：根内 innocent-link.txt -> 根外不存在的文件，
+ * safe_write 下 write_file 成功并把 PWNED 写到根外。根因是 realpathSecure()
+ * 对不存在目标回退到最近存在的父目录，而 writeFileSync() 会跟随最后一段链接。
+ */
+function resolveWriteTarget(cfg, p, createParents) {
+  const rp = abs(p);
+  const declaredParent = path.dirname(rp);
+  if (!fs.existsSync(declaredParent)) {
+    if (createParents === false) throw new FsError(`父目录不存在: ${declaredParent}`);
+    // 创建目录前先确认「最近存在的祖先」在授权根内，避免沿符号链接在根外建目录
+    const ancestor = realpathSecure(declaredParent);
+    if (!inRoots(ancestor, cfg.roots)) {
+      throw new FsError(`拒绝创建目录：${declaredParent} 不在授权目录内（授权根：${cfg.roots.join(", ")}）`);
+    }
+    fs.mkdirSync(declaredParent, { recursive: true });
+  }
+  let parentReal;
+  try { parentReal = fs.realpathSync(declaredParent); }
+  catch (e) { throw new FsError(`无法解析父目录: ${e.message}`); }
+  if (!inRoots(parentReal, cfg.roots)) {
+    throw new FsError(`拒绝写入：父目录 ${declaredParent} 解析后不在授权目录内`);
+  }
+  const finalPath = path.join(parentReal, path.basename(rp));
+  if (!inRoots(finalPath, cfg.roots)) {
+    throw new FsError(`拒绝写入：${finalPath} 不在授权目录内`);
+  }
+  let st = null;
+  try { st = fs.lstatSync(finalPath); }
+  catch (e) { if (e.code !== "ENOENT") throw new FsError(`无法检查写入目标: ${e.message}`); }
+  if (st && st.isSymbolicLink()) {
+    throw new FsError(`拒绝写入：${finalPath} 是符号链接，禁止通过链接写入（包括悬空链接）`);
+  }
+  if (st && !st.isFile()) throw new FsError(`${finalPath} 已存在且不是文件`);
+  return { path: finalPath, existed: !!st };
+}
+
+/**
+ * 用 O_NOFOLLOW 打开文件写入，避免 lstat 与 open 之间被替换成符号链接。
+ * Windows 的 Node 未提供 O_NOFOLLOW，此时以 lstat 检查为准，并在 open 后二次确认。
+ */
+function writeAllNoFollow(target, content, append) {
+  const buf = Buffer.from(content, "utf8");
+  const noFollow = fs.constants.O_NOFOLLOW || 0;
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | noFollow |
+    (append ? fs.constants.O_APPEND : fs.constants.O_TRUNC);
+  let fd;
+  try { fd = fs.openSync(target, flags, 0o600); }
+  catch (e) { throw new FsError(`写入失败: ${e.message}`); }
+  try {
+    let after = null;
+    try { after = fs.lstatSync(target); } catch { /* open 成功但随后被删，writeSync 会报错 */ }
+    if (after && after.isSymbolicLink()) {
+      throw new FsError(`拒绝写入：${target} 在写入前被替换成符号链接`);
+    }
+    let off = 0;
+    while (off < buf.length) off += fs.writeSync(fd, buf, off, buf.length - off);
+  } finally { fs.closeSync(fd); }
 }
 
 /**
@@ -341,9 +435,8 @@ function searchSafe(cfg, fullPath, wantDir) {
   let real;
   try { real = fs.realpathSync(fullPath); } catch { return null; }
   if (!inRoots(real, cfg.roots)) return null;                 // 目录边界
-  const base = path.basename(real);
-  const baseRaw = path.basename(fullPath);
-  if (DENY_FILE.some(re => re.test(real) || re.test(base) || re.test(baseRaw))) return null;  // 黑名单
+  // 与 guard() 共用同一判定，防止两条路径规则不一致
+  if (isDeniedName(path.basename(real)) || isDeniedName(path.basename(fullPath))) return null;
   if (!wantDir && st.size > cfg.maxRead) return null;
   return real;
 }
@@ -500,19 +593,14 @@ const TOOLS = {
       required: ["path", "content"],
     },
     async run(cfg, a) {
-      const real = guard(cfg, a.path, "write");
+      guard(cfg, a.path, "write");
       if (typeof a.content !== "string") throw new FsError("content 必须是字符串");
       const bytes = Buffer.byteLength(a.content, "utf8");
       if (bytes > cfg.maxWrite) throw new FsError(`内容 ${bytes} 字节超过单次写入上限 ${cfg.maxWrite}`);
-      const parent = path.dirname(real);
-      if (!fs.existsSync(parent)) {
-        if (a.create_parents === false) throw new FsError(`父目录不存在: ${parent}`);
-        fs.mkdirSync(parent, { recursive: true });
-      }
-      if (fs.existsSync(real) && !fs.statSync(real).isFile()) throw new FsError(`${real} 已存在且不是文件`);
-      const existed = fs.existsSync(real);
-      fs.writeFileSync(real, a.content, { flag: a.mode === "append" ? "a" : "w" });
-      return { path: real, bytes, mode: a.mode || "overwrite", overwritten: existed && a.mode !== "append", appended: a.mode === "append" };
+      const { path: target, existed } = resolveWriteTarget(cfg, a.path, a.create_parents);
+      const append = a.mode === "append";
+      writeAllNoFollow(target, a.content, append);
+      return { path: target, bytes, mode: a.mode || "overwrite", overwritten: existed && !append, appended: append };
     },
   },
 
@@ -540,7 +628,7 @@ const TOOLS = {
       }
       const next = a.replace_all ? text.split(a.old_string).join(a.new_string) : text.replace(a.old_string, a.new_string);
       if (Buffer.byteLength(next, "utf8") > cfg.maxWrite) throw new FsError(`修改后超过单次写入上限 ${cfg.maxWrite}`);
-      fs.writeFileSync(real, next, "utf8");
+      writeAllNoFollow(real, next, false);
       return {
         path: real, replacements: a.replace_all ? count : 1,
         bytes_before: Buffer.byteLength(text, "utf8"), bytes_after: Buffer.byteLength(next, "utf8"),
