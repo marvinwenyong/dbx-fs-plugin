@@ -3,6 +3,14 @@ name: Release DBX plugin
 on:
   release:
     types: [published]
+  # release 事件偶发未触发时，可手动指定 tag 重跑同一构建流程。
+  # 注意：此改动只影响 CI 入口，不进入 .dbxp 包内源码。
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload assets to (e.g. v0.1.4)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -49,12 +57,13 @@ jobs:
       - name: Generate release-candidates.json
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: node build/make-release-candidates.cjs dist
 
       - name: Publish assets to the GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
           files: |
             dist/*.dbxp
             dist/*.artifact.json
