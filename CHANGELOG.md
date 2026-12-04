@@ -38,17 +38,21 @@
 - **反向变异自检**：用 0.1.3 源码（git HEAD）跑同一套 107 项测试，
   **87 PASS / 20 FAIL**，逐条复现上述漏项与悬空链接写出；换回 0.1.4 后 **107/107 通过，0 SKIP**。
 - 源码模式与 SEA 产物模式均 **107/107 通过，0 SKIP**。
-- 本地构建（Node 22.22.2）：sha256 `706bcaefeee7c61d90f59aa7ceaf70157077435603703c191a22e8d7eda77506`，
-  34,383,344 字节。**仅供本地参考；商店候选必须等 Release CI 产物后回填。**
+- 本地构建（Node 22.23.4，仅参考）：sha256 `719b504e63c020b601e9c7554901049db3ba3e4650a80c235a7c04c662411f70`，
+  34,415,512 字节。`.dbxp` 含 zip 文件时间戳，本地与 CI 字节不同属正常现象。
+- **Release v0.1.4 CI 产物（商店候选使用此值）**：sha256
+  `7781cef40b967160e17a03fb8475aecd694e45a0d6fcdb8cc331a3c6721914ee`，34,442,478 字节。
+  候选 JSON、`artifact.json` 与下载包实算 sha256 三者一致。
 
-### 发布待办（不在本次本地修复范围）
+### 发布状态
 
-- 推送 `main` + tag `v0.1.4`，创建 Release，等待 CI 产出三资产；
-- 用 Release 上的真实 `sha256` / `size` 回填
-  `release-candidates.json` 与 `store-submission/candidates/com.mawen.dbxfs.json`；
-- 更新 PR #571 的候选文件；`automation/plugin-sources.json` 只追加一条、不整文件覆盖，
+- 已推送 `main` + tag `v0.1.4`，已创建 Release 并由 CI 产出三资产。
+- Release `published` 事件未触发 workflow，已给 CI 增加 `workflow_dispatch` 指定 tag 的入口并手动重跑；
+  该改动只影响 CI 入口，不在 `[package].include` 内，包内源码与 tag 一致。
+- 已用 CI 真实哈希回填 `release-candidates.json` 与
+  `store-submission/candidates/com.mawen.dbxfs.json`。
+- 已更新 PR #571 候选文件；`automation/plugin-sources.json` 只追加一条、不整文件覆盖，
   恢复 `any-stories` 前一行缩进；PR 描述补充仅 windows-x64 与 namespace 归属确认。
-- 候选哈希尚未产生，仓库内 0.1.4 候选文件是占位值，**不可直接提交 PR**。
 
 ## [0.1.3] - 2026-12-02
 

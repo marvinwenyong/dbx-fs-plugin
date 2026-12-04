@@ -9,8 +9,8 @@
     {
       "target": "windows-x64",
       "url": "https://github.com/marvinwenyong/dbx-fs-plugin/releases/download/v0.1.4/com.mawen.dbxfs-0.1.4-windows-x64.dbxp",
-      "sha256": "CI_SHA256_PLACEHOLDER",
-      "size": 0
+      "sha256": "7781cef40b967160e17a03fb8475aecd694e45a0d6fcdb8cc331a3c6721914ee",
+      "size": 34442478
     }
   ]
 }

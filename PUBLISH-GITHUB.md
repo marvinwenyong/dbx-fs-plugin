@@ -45,13 +45,13 @@
 - 0.1.4 修复：`isDeniedName()` 统一 basename 模式判定；`write_file` 用 `lstat` + 父目录 realpath + `O_NOFOLLOW` 拒绝符号链接（overwrite/append 全覆盖）。
 - 验收测试 82 → **107 项**；用 0.1.3 源码反向跑新测试 **20 项 FAIL**，换回 0.1.4 后 **107/107 通过**。
 
-**待执行（用户要求明天上班后再 PR，当前不要推送 PR / 不要更新 fork）**
+**已完成（2026-12-03 当晚，用户临时改为「现在全流程执行」）**
 
-1. 提交 0.1.4 修复到 GitHub `main`，打 tag `v0.1.4`（§1、§2）
-2. 网页创建 Release `v0.1.4`，等 CI 产出 3 个资产（§2）
-3. 读 Release 真实哈希，回填 `release-candidates.json` 与 `store-submission/candidates/com.mawen.dbxfs.json`（§3）
-4. 更新 PR #571 候选文件并回复复审；`automation/plugin-sources.json` 只追加一条、不整文件覆盖，恢复 `any-stories` 前一行缩进；PR 描述补充仅 windows-x64、namespace 三处一致（§3.6）
-5. 0.1.4 候选文件当前是占位 sha256/size，**不可直接提交 PR**
+1. ✅ 0.1.4 修复已推送 `main`，tag `v0.1.4` 已推送；随后 `a73e849` 给 CI 增加手动触发入口（不改包内源码）
+2. ✅ Release `v0.1.4` 已创建；`published` 事件未触发 workflow，改用 `workflow_dispatch -f tag=v0.1.4` 手动重跑，CI 三资产齐全
+3. ✅ 已读 Release 真实哈希并回填 `release-candidates.json` 与 `store-submission/candidates/com.mawen.dbxfs.json`
+4. ✅ 已更新 PR #571 候选文件并回复复审；`automation/plugin-sources.json` 只追加一条、不整文件覆盖，恢复 `any-stories` 前一行缩进；PR 描述补仅 windows-x64、namespace 三处一致
+5. CI 候选 sha256 `7781cef40b967160e17a03fb8475aecd694e45a0d6fcdb8cc331a3c6721914ee` / 34,442,478 字节，已三重核对
 
 ## 1. 推送到 GitHub
 
@@ -97,9 +97,10 @@ tag 推送后在 GitHub 网页 **Releases → Draft a new release**：
 后在网页上逐个 "Add file → Create new file" 创建（文件名和路径见各小节标题），
 然后开 PR 到 `t8y2/dbx-store:main`。
 
-**0.1.4 的 sha256 / size 尚未产生**：仓库内候选文件目前是占位值，必须等 Release `v0.1.4`
-的 CI 产物出来后回填，再做三重核对（候选 JSON = Release `.artifact.json` = 下载包实算 sha256）。
-0.1.3 的 CI 值为 `6b46cc6c...` / `34439543` 字节，**仅作历史记录，不能用于 0.1.4 候选**。
+**0.1.4 的 sha256 / size 已用 Release `v0.1.4` 的 CI 产物回填**：
+`7781cef40b967160e17a03fb8475aecd694e45a0d6fcdb8cc331a3c6721914ee` / 34,442,478 字节。
+已做三重核对（候选 JSON = Release `.artifact.json` = 下载包实算 sha256）。
+0.1.3 的 CI 值 `6b46cc6c...` / `34439543` 字节仅作历史记录。
 
 > 0.1.2 的提交已用 dbx-store 官方 `scripts/validate.mjs` 实跑验证：112 个插件元数据全部通过，
 > 候选正确进入 `awaiting DBX Store signing` 状态。0.1.3 提交前同样要跑一遍。
@@ -118,8 +119,8 @@ validate.mjs 硬性要求：候选文件的 publisher 必须是已注册的发�
 
 ### 3.2 `candidates/com.mawen.dbxfs.json`（版本候选）
 
-**文件名必须与插件 id 一致。** 0.1.4 的 `sha256` 与 `size` 待 Release CI 产出后回填
-（CI 用 Node 22 构建，与本地字节不同，**不能用本地值**）；下面示例中的占位值不可直接提交。
+**文件名必须与插件 id 一致。** 0.1.4 的 `sha256` 与 `size` 已填 Release CI 实际值
+（与本地字节不同，**不能用本地值**）。
 完整文件见 `store-submission/candidates/com.mawen.dbxfs.json`：
 
 ```json
@@ -147,8 +148,8 @@ validate.mjs 硬性要求：候选文件的 publisher 必须是已注册的发�
     {
       "target": "windows-x64",
       "url": "https://github.com/marvinwenyong/dbx-fs-plugin/releases/download/v0.1.4/com.mawen.dbxfs-0.1.4-windows-x64.dbxp",
-      "sha256": "CI_SHA256_PLACEHOLDER",
-      "size": 0
+      "sha256": "7781cef40b967160e17a03fb8475aecd694e45a0d6fcdb8cc331a3c6721914ee",
+      "size": 34442478
     }
   ]
 }
